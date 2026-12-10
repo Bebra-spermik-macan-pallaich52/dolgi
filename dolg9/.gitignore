@@ -1,4 +1,9 @@
-results.json
 .env
-__pycache__/
+.env.*
+!.env.example
 .venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.log
