@@ -10,24 +10,21 @@
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 Copy-Item .env.example .env
-.\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-Создайте пустую базу `dolg9` в pgAdmin. В `.env` укажите пароль PostgreSQL и вставьте сгенерированный ключ в `SECRET_KEY`. Спецсимволы в пароле для `DATABASE_URL` кодируйте в формате URL. Таблицы создаются при запуске.
+Создайте базу `dolg9` в pgAdmin и укажите свой пароль PostgreSQL в `.env`. Спецсимволы в пароле для `DATABASE_URL` кодируйте в формате URL. Таблицы создаются при запуске. Приложение само создаст локальный ключ подписи JWT.
 
 ```powershell
-.\.venv\Scripts\python.exe -m app.core.create_user admin admin_anna "Анна Смирнова"
-.\.venv\Scripts\python.exe -m app.core.create_user manager manager_ivan "Иван Иванов"
-.\.venv\Scripts\python.exe -m app.main
+.\.venv\Scripts\python.exe main.py
 ```
 
-Пароль для каждого сотрудника задаётся при создании.
+## Работа в Swagger
 
-## Проверка в Swagger
+Откройте [Swagger](http://127.0.0.1:8000/api/v1/docs).
 
-1. Откройте [Swagger](http://127.0.0.1:8000/api/v1/docs).
-2. Выполните `POST /auth/login` с логином и паролем созданного сотрудника.
-3. Нажмите **Authorize**, вставьте `access_token` без слова `Bearer`. Проверьте вход через `GET /auth/me`.
-4. Создайте тариф под администратором и добавьте клиента. Номер телефона должен начинаться с `+7` или `8`, после которых идут 10 цифр.
+1. Выполните `POST /api/v1/auth/setup`. Придумайте логин, пароль от 8 символов и укажите имя. Это одноразовый шаг для базы без администратора. Если администратор уже есть, перейдите к входу.
+2. Выполните `POST /api/v1/auth/login` с этим логином и паролем.
+3. Нажмите **Authorize**, вставьте `access_token`. Проверьте вход через `GET /api/v1/auth/me`.
+4. Для менеджера выполните `POST /api/v1/auth/users` и укажите `role: manager`. Для клиента используйте `POST /api/v1/clients`.
 
 Гость может смотреть тарифы и общую статистику. Менеджер и администратор работают с клиентами, включая удаление по пункту 3.9. Тарифы меняет администратор. Подключённый тариф следует сменить у клиентов перед удалением. Поиск по телефону принимает полный номер или префикс.

@@ -7,3 +7,5 @@ env/
 __pycache__/
 *.py[cod]
 *.log
+.secret_key
+.secret_key-*

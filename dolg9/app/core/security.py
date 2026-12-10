@@ -1,10 +1,14 @@
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from pathlib import Path
+from secrets import token_urlsafe
+from tempfile import NamedTemporaryFile
 
 from fastapi import HTTPException
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 
-from app.core.config import ACCESS_TOKEN_EXPIRE_MINUTES, SECRET_KEY
+from app.core.config import ACCESS_TOKEN_EXPIRE_MINUTES, PROJECT_DIR, SECRET_KEY
 
 password_context = CryptContext(schemes=["argon2"], deprecated="auto")
 ALGORITHM = "HS256"
@@ -18,8 +22,30 @@ def verify_password(password: str, password_hash: str) -> bool:
     return password_context.verify(password, password_hash)
 
 
+def create_local_secret(key_file: Path) -> str:
+    try:
+        return key_file.read_text(encoding="ascii")
+    except FileNotFoundError:
+        pass
+
+    with NamedTemporaryFile(
+        mode="w", encoding="ascii", dir=key_file.parent, prefix=".secret_key-", delete=False
+    ) as temporary:
+        temporary_path = Path(temporary.name)
+        temporary.write(token_urlsafe(32))
+
+    try:
+        key_file.hardlink_to(temporary_path)
+    except FileExistsError:
+        pass
+    finally:
+        temporary_path.unlink()
+    return key_file.read_text(encoding="ascii")
+
+
+@lru_cache(maxsize=1)
 def require_secret() -> str:
-    secret = SECRET_KEY
+    secret = SECRET_KEY or create_local_secret(PROJECT_DIR / ".secret_key")
     if len(secret.encode()) < 32:
         raise RuntimeError("Укажите SECRET_KEY длиной от 32 байт в файле .env")
     return secret
