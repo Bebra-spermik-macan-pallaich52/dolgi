@@ -1,10 +1,19 @@
 from contextlib import asynccontextmanager
 
-import asyncpg
-from fastapi import Request
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlmodel import SQLModel
+from sqlmodel.ext.asyncio.session import AsyncSession
 
-from app.core.config import DATABASE_URL, PROJECT_DIR
+from app.core.config import DATABASE_URL
 from app.core.security import require_secret
+from app.models.administrator import Administrator
+from app.models.category import Category
+
+
+async def init_db(engine):
+    async with engine.begin() as connection:
+        await connection.run_sync(SQLModel.metadata.create_all)
 
 
 @asynccontextmanager
@@ -12,12 +21,15 @@ async def lifespan(app):
     if not DATABASE_URL:
         raise RuntimeError("Укажите DATABASE_URL в файле .env")
     require_secret()
-    async with asyncpg.create_pool(DATABASE_URL, min_size=1, max_size=5) as pool:
-        async with pool.acquire() as connection, connection.transaction():
-            await connection.execute((PROJECT_DIR / "init.sql").read_text(encoding="utf-8"))
-        app.state.pool = pool
+    url = make_url(DATABASE_URL)
+    if url.get_backend_name() not in {"postgres", "postgresql"}:
+        raise RuntimeError("Укажите адрес PostgreSQL в DATABASE_URL")
+    engine = create_async_engine(url.set(drivername="postgresql+asyncpg"), pool_pre_ping=True)
+    app.state.session_factory = async_sessionmaker(
+        engine, class_=AsyncSession, expire_on_commit=False
+    )
+    try:
+        await init_db(engine)
         yield
-
-
-async def get_pool(request: Request) -> asyncpg.Pool:
-    return request.app.state.pool
+    finally:
+        await engine.dispose()

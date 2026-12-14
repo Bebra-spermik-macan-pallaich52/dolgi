@@ -1,44 +1,43 @@
-import asyncpg
 from fastapi import HTTPException
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import select
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from app.models.category import Category
+from app.schemas.category import CategoryCreate
 
 
-async def list_categories(pool):
-    rows = await pool.fetch("SELECT id, name, description, parent_id FROM categories ORDER BY id")
-    return [dict(row) for row in rows]
+async def list_categories(session: AsyncSession):
+    result = await session.exec(select(Category).order_by(Category.id))
+    return result.all()
 
 
-async def get_category(pool, category_id):
-    row = await pool.fetchrow(
-        "SELECT id, name, description, parent_id FROM categories WHERE id = $1", category_id
-    )
-    if row is None:
+async def get_category(session: AsyncSession, category_id: int):
+    category = await session.get(Category, category_id)
+    if category is None:
         raise HTTPException(404, "Категория не найдена")
-    return dict(row)
+    return category
 
 
-async def find_categories(pool, name):
-    rows = await pool.fetch(
-        """
-        SELECT id, name, description, parent_id FROM categories
-        WHERE strpos(lower(name), lower($1)) > 0
-        ORDER BY id
-        """,
-        name,
+async def find_categories(session: AsyncSession, name: str):
+    query = (
+        select(Category)
+        .where(func.strpos(func.lower(Category.name), func.lower(name)) > 0)
+        .order_by(Category.id)
     )
-    return [dict(row) for row in rows]
+    result = await session.exec(query)
+    return result.all()
 
 
-async def create_category(pool, data):
+async def create_category(session: AsyncSession, data: CategoryCreate):
+    category = Category.model_validate(data)
+    session.add(category)
     try:
-        row = await pool.fetchrow(
-            """
-            INSERT INTO categories (name, description, parent_id) VALUES ($1, $2, $3)
-            RETURNING id, name, description, parent_id
-            """,
-            data.name,
-            data.description,
-            data.parent_id,
-        )
-    except asyncpg.ForeignKeyViolationError:
-        raise HTTPException(404, "Родительская категория не найдена") from None
-    return dict(row)
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        if getattr(exc.orig, "sqlstate", None) == "23503":
+            raise HTTPException(404, "Родительская категория не найдена") from None
+        raise
+    return category
