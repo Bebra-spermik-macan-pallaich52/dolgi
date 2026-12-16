@@ -1,68 +1,71 @@
-from typing import Annotated
+from fastapi import APIRouter, HTTPException
 
-from fastapi import APIRouter, Depends, HTTPException, Path, status
-from sqlmodel import Session
+from app.api.v1.schemas import (
+    Credentials,
+    DbSession,
+    ProfileCreate,
+    ProfileOutput,
+    ProfileUpdate,
+    RecordId,
+)
+from app.controllers import ProfileController, RoleController
+from app.models import Profile
 
-from app.controllers.profile_controller import ProfileController
-from app.db.session import get_session
-from app.models.profile import ProfileCreate, ProfileLogin, ProfileRead, ProfileUpdate
-
-router = APIRouter(prefix="/profiles", tags=["Profiles"])
-SessionDep = Annotated[Session, Depends(get_session)]
-ProfileId = Annotated[int, Path(gt=0)]
+router = APIRouter(prefix="/profiles", tags=["Профили"])
 
 
-@router.get("/", response_model=list[ProfileRead], summary="Все профили")
-def get_all_profiles(session: SessionDep):
+def check_role(role_id: int, session: DbSession) -> None:
+    if RoleController.get_role_by_id(role_id, session) is None:
+        raise HTTPException(404, "Роль не найдена")
+
+
+@router.get("/", response_model=list[ProfileOutput])
+def list_profiles(session: DbSession):
     return ProfileController.get_all_profiles(session)
 
 
-@router.post(
-    "/",
-    response_model=ProfileRead,
-    status_code=status.HTTP_201_CREATED,
-    summary="Добавить профиль",
-)
-def add_profile(profile: ProfileCreate, session: SessionDep):
-    return ProfileController.add_profile(profile, session)
-
-
-@router.post("/authenticate", response_model=ProfileRead, summary="Проверить пароль")
-def authenticate(profile: ProfileLogin, session: SessionDep):
-    found = ProfileController.authenticate(profile.email, profile.password, session)
-    if found is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Неверный email или пароль",
-        )
-    return found
-
-
-@router.get(
-    "/by-role/{role_id}", response_model=list[ProfileRead], summary="Профили по роли"
-)
-def get_profiles_by_role(role_id: Annotated[int, Path(gt=0)], session: SessionDep):
-    return ProfileController.get_profiles_by_role(role_id, session)
-
-
-@router.get("/{profile_id}", response_model=ProfileRead, summary="Профиль по ID")
-def get_profile_by_id(profile_id: ProfileId, session: SessionDep):
-    profile = ProfileController.get_profile_by_id(profile_id, session)
+@router.post("/", response_model=ProfileOutput, status_code=201)
+def create_profile(body: ProfileCreate, session: DbSession):
+    check_role(body.role_id, session)
+    profile = ProfileController.add_profile(Profile(**body.model_dump()), session)
     if profile is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Профиль не найден")
+        raise HTTPException(409, "Профиль с таким email уже существует")
     return profile
 
 
-@router.put("/{profile_id}", response_model=ProfileRead, summary="Изменить профиль")
-def update_profile(profile_id: ProfileId, profile: ProfileUpdate, session: SessionDep):
-    updated = ProfileController.update_profile(profile_id, profile, session)
-    if updated is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Профиль не найден")
-    return updated
+@router.post("/authenticate", response_model=ProfileOutput)
+def authenticate(body: Credentials, session: DbSession):
+    profile = ProfileController.authenticate(body.email, body.password, session)
+    if profile is None:
+        raise HTTPException(401, "Неверный email или пароль")
+    return profile
 
 
-@router.delete("/{profile_id}", summary="Удалить профиль")
-def delete_profile(profile_id: ProfileId, session: SessionDep):
+@router.get("/by-role/{role_id}", response_model=list[ProfileOutput])
+def profiles_by_role(role_id: RecordId, session: DbSession):
+    return ProfileController.get_profiles_by_role(role_id, session)
+
+
+@router.get("/{profile_id}", response_model=ProfileOutput)
+def get_profile(profile_id: RecordId, session: DbSession):
+    profile = ProfileController.get_profile_by_id(profile_id, session)
+    if profile is None:
+        raise HTTPException(404, "Профиль не найден")
+    return profile
+
+
+@router.put("/{profile_id}", response_model=ProfileOutput)
+def update_profile(profile_id: RecordId, body: ProfileUpdate, session: DbSession):
+    check_role(body.role_id, session)
+    profile = ProfileController.update_profile(profile_id, Profile(**body.model_dump()), session)
+    if profile is not None:
+        return profile
+    get_profile(profile_id, session)
+    raise HTTPException(409, "Профиль с таким email уже существует")
+
+
+@router.delete("/{profile_id}")
+def delete_profile(profile_id: RecordId, session: DbSession) -> dict[str, str]:
     if not ProfileController.delete_profile(profile_id, session):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Профиль не найден")
-    return {"message": "Профиль удалён"}
+        raise HTTPException(404, "Профиль не найден")
+    return {"message": f"Профиль с id={profile_id} удалён"}
